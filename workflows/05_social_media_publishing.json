@@ -1,0 +1,606 @@
+{
+  "name": "05 - Social Media Publishing & Approval",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "horror-studio/dashboard",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wf5-dash-wh-01",
+      "name": "Dashboard Metrics Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [160, 120],
+      "webhookId": "horror-studio-dashboard"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT row_to_json(m) AS metrics,\n  (SELECT COALESCE(json_agg(p ORDER BY p.created_at DESC), '[]'::json) FROM (SELECT id, project_code, title, genre, status, created_at FROM projects LIMIT 20) p) AS recent_projects,\n  (SELECT COALESCE(json_agg(a ORDER BY a.created_at DESC), '[]'::json) FROM (SELECT ap.id, ap.project_id, pr.project_code, pr.title, ap.asset_type, ap.preview_url, ap.metadata_snapshot, ap.status, ap.approval_token, ap.created_at FROM approvals ap JOIN projects pr ON pr.id = ap.project_id WHERE ap.status = 'pending') a) AS pending_approvals,\n  (SELECT COALESCE(json_agg(pj ORDER BY pj.created_at DESC), '[]'::json) FROM (SELECT pj.*, pr.project_code, pr.title FROM publish_jobs pj JOIN projects pr ON pr.id = pj.project_id LIMIT 30) pj) AS publish_history\nFROM v_dashboard_metrics m;",
+        "options": {}
+      },
+      "id": "wf5-dash-pg-02",
+      "name": "Query Dashboard Data",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [400, 120],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "Horror Studio Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              }
+            ]
+          }
+        }
+      },
+      "id": "wf5-dash-resp-03",
+      "name": "Return Dashboard JSON",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [640, 120]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "horror-studio/approve",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wf5-app-wh-04",
+      "name": "Human Approval Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [160, 400],
+      "webhookId": "horror-studio-approve"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.decision }}",
+              "operation": "equals",
+              "value2": "approve"
+            }
+          ]
+        }
+      },
+      "id": "wf5-if-app-05",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [400, 400]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE approvals SET status = 'rejected', reviewer_notes = $2, decided_at = NOW() WHERE approval_token = $1 RETURNING project_id;\nUPDATE projects SET status = 'rejected', rejection_notes = $2, updated_at = NOW() WHERE id = (SELECT project_id FROM approvals WHERE approval_token = $1);",
+        "options": {
+          "queryReplacement": "={{ [ $json.body.approval_token, $json.body.notes || 'Rejected by producer for revisions' ] }}"
+        }
+      },
+      "id": "wf5-reject-pg-06",
+      "name": "Mark Rejected in Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [640, 560],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "Horror Studio Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, status: 'rejected', message: 'Returned for corrections' }) }}",
+        "options": {}
+      },
+      "id": "wf5-reject-resp-07",
+      "name": "Respond Rejected",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [880, 560]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH upd AS (\n  UPDATE approvals SET status = 'approved', reviewer_notes = $2, decided_at = NOW() WHERE approval_token = $1 AND status = 'pending'\n  RETURNING project_id, asset_type, asset_ref_id, metadata_snapshot\n)\nSELECT upd.*, p.project_code, p.title AS movie_title, p.final_movie_path, p.thumbnail_path,\n  sv.video_path AS short_video_path, sv.public_video_url, sv.title AS short_title, sv.caption AS short_caption, sv.hashtags AS short_hashtags\nFROM upd\nJOIN projects p ON p.id = upd.project_id\nLEFT JOIN short_videos sv ON sv.id = upd.asset_ref_id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.body.approval_token, $json.body.notes || 'Approved' ] }}"
+        }
+      },
+      "id": "wf5-app-pg-08",
+      "name": "Approve & Load Asset Details",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [640, 320],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "Horror Studio Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, status: 'approved', publishing_started: true }) }}",
+        "options": {}
+      },
+      "id": "wf5-app-resp-09",
+      "name": "Respond Approved",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [880, 220]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.asset_type }}",
+                    "operation": "equals",
+                    "value2": "full_movie"
+                  }
+                ]
+              },
+              "outputKey": "full_movie"
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.asset_type }}",
+                    "operation": "equals",
+                    "value2": "youtube_short"
+                  }
+                ]
+              },
+              "outputKey": "youtube_short"
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.asset_type }}",
+                    "operation": "equals",
+                    "value2": "instagram_reel"
+                  }
+                ]
+              },
+              "outputKey": "instagram_reel"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "wf5-route-10",
+      "name": "Route by Asset Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [880, 380]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO publish_jobs (project_id, content_type, platform, status) VALUES ($1, $2, 'youtube', 'uploading') ON CONFLICT (project_id, content_type, platform) DO NOTHING RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.project_id, $json.asset_type ] }}"
+        }
+      },
+      "id": "wf5-yt-guard-11",
+      "name": "YouTube Duplicate Guard",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1140, 240],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "Horror Studio Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "filePath": "={{ $('Approve & Load Asset Details').item.json.asset_type === 'full_movie' ? $('Approve & Load Asset Details').item.json.final_movie_path : $('Approve & Load Asset Details').item.json.short_video_path }}",
+        "dataPropertyName": "data"
+      },
+      "id": "wf5-yt-read-12",
+      "name": "Read Video for YouTube",
+      "type": "n8n-nodes-base.readBinaryFile",
+      "typeVersion": 1,
+      "position": [1360, 240]
+    },
+    {
+      "parameters": {
+        "resource": "video",
+        "operation": "upload",
+        "title": "={{ $('Approve & Load Asset Details').item.json.asset_type === 'full_movie' ? $('Approve & Load Asset Details').item.json.metadata_snapshot.title : $('Approve & Load Asset Details').item.json.short_title + ' #Shorts' }}",
+        "regionCode": "={{ $env.YOUTUBE_REGION_CODE || 'US' }}",
+        "categoryId": "1",
+        "binaryProperty": "data",
+        "options": {
+          "description": "={{ $('Approve & Load Asset Details').item.json.asset_type === 'full_movie' ? $('Approve & Load Asset Details').item.json.metadata_snapshot.description : $('Approve & Load Asset Details').item.json.short_caption + '\\n\\n' + ($('Approve & Load Asset Details').item.json.short_hashtags || []).join(' ') }}",
+          "privacyStatus": "public"
+        }
+      },
+      "id": "wf5-yt-upload-13",
+      "name": "Upload to YouTube",
+      "type": "n8n-nodes-base.youTube",
+      "typeVersion": 1,
+      "position": [1580, 240],
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "YOUTUBE_CRED_ID",
+          "name": "YouTube Horror Channel"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE publish_jobs SET status = 'published', platform_post_id = $2, platform_url = $3, published_at = NOW() WHERE id = $1;",
+        "options": {
+          "queryReplacement": "={{ [ $('YouTube Duplicate Guard').item.json.id, $json.id || '', $json.id ? 'https://youtu.be/' + $json.id : '' ] }}"
+        }
+      },
+      "id": "wf5-yt-done-14",
+      "name": "Record YouTube Published",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1800, 240],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "Horror Studio Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO publish_jobs (project_id, content_type, platform, status) VALUES ($1, $2, 'facebook', 'uploading') ON CONFLICT (project_id, content_type, platform) DO NOTHING RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.project_id, $json.asset_type ] }}"
+        }
+      },
+      "id": "wf5-fb-guard-15",
+      "name": "Facebook Duplicate Guard",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1140, 420],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "Horror Studio Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "filePath": "={{ $('Approve & Load Asset Details').item.json.asset_type === 'full_movie' ? $('Approve & Load Asset Details').item.json.final_movie_path : $('Approve & Load Asset Details').item.json.short_video_path }}",
+        "dataPropertyName": "source"
+      },
+      "id": "wf5-fb-read-16",
+      "name": "Read Video for Facebook",
+      "type": "n8n-nodes-base.readBinaryFile",
+      "typeVersion": 1,
+      "position": [1360, 420]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph-video.facebook.com/{{ $env.META_GRAPH_API_VERSION || 'v22.0' }}/{{ $env.FACEBOOK_PAGE_ID }}/videos",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "access_token",
+              "value": "={{ $env.FACEBOOK_PAGE_ACCESS_TOKEN }}"
+            },
+            {
+              "name": "title",
+              "value": "={{ $('Approve & Load Asset Details').item.json.movie_title }}"
+            },
+            {
+              "name": "description",
+              "value": "={{ $('Approve & Load Asset Details').item.json.short_caption || $('Approve & Load Asset Details').item.json.metadata_snapshot.description || '' }}"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "source",
+              "inputDataFieldName": "source"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "wf5-fb-upload-17",
+      "name": "Upload Video to Facebook Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1580, 420],
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE publish_jobs SET status = 'published', platform_post_id = $2, published_at = NOW() WHERE id = $1;",
+        "options": {
+          "queryReplacement": "={{ [ $('Facebook Duplicate Guard').item.json.id, $json.id || '' ] }}"
+        }
+      },
+      "id": "wf5-fb-done-18",
+      "name": "Record Facebook Published",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1800, 420],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "Horror Studio Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO publish_jobs (project_id, content_type, platform, status) VALUES ($1, 'instagram_reel', 'instagram', 'uploading') ON CONFLICT (project_id, content_type, platform) DO NOTHING RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.project_id ] }}"
+        }
+      },
+      "id": "wf5-ig-guard-19",
+      "name": "Instagram Duplicate Guard",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1140, 620],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "Horror Studio Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/{{ $env.META_GRAPH_API_VERSION || 'v22.0' }}/{{ $env.INSTAGRAM_USER_ID }}/media",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "media_type",
+              "value": "REELS"
+            },
+            {
+              "name": "video_url",
+              "value": "={{ $('Approve & Load Asset Details').item.json.public_video_url }}"
+            },
+            {
+              "name": "caption",
+              "value": "={{ $('Approve & Load Asset Details').item.json.short_caption + '\\n\\n' + ($('Approve & Load Asset Details').item.json.short_hashtags || []).join(' ') }}"
+            },
+            {
+              "name": "share_to_feed",
+              "value": "true"
+            },
+            {
+              "name": "access_token",
+              "value": "={{ $env.INSTAGRAM_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "wf5-ig-create-20",
+      "name": "Instagram Create Reel Container",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1360, 620],
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "parameters": {
+        "amount": 15,
+        "unit": "seconds"
+      },
+      "id": "wf5-ig-wait-21",
+      "name": "Wait 15s for IG Processing",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1580, 620]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://graph.facebook.com/{{ $env.META_GRAPH_API_VERSION || 'v22.0' }}/{{ $('Instagram Create Reel Container').item.json.id }}?fields=status_code,status&access_token={{ $env.INSTAGRAM_ACCESS_TOKEN }}",
+        "options": {}
+      },
+      "id": "wf5-ig-poll-22",
+      "name": "Poll IG Container Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1800, 620]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.status_code }}",
+              "operation": "equals",
+              "value2": "FINISHED"
+            }
+          ]
+        }
+      },
+      "id": "wf5-ig-ready-23",
+      "name": "IG Container Finished?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2020, 620]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/{{ $env.META_GRAPH_API_VERSION || 'v22.0' }}/{{ $env.INSTAGRAM_USER_ID }}/media_publish",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "creation_id",
+              "value": "={{ $('Instagram Create Reel Container').item.json.id }}"
+            },
+            {
+              "name": "access_token",
+              "value": "={{ $env.INSTAGRAM_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "wf5-ig-pub-24",
+      "name": "Instagram Publish Reel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2240, 600],
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE publish_jobs SET status = 'published', platform_post_id = $2, published_at = NOW() WHERE id = $1;\nUPDATE projects SET status = 'published', updated_at = NOW() WHERE id = $3;",
+        "options": {
+          "queryReplacement": "={{ [ $('Instagram Duplicate Guard').item.json.id, $json.id || '', $('Approve & Load Asset Details').item.json.project_id ] }}"
+        }
+      },
+      "id": "wf5-ig-done-25",
+      "name": "Record Instagram Published",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [2460, 600],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "Horror Studio Postgres"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Dashboard Metrics Webhook": {
+      "main": [[{"node": "Query Dashboard Data", "type": "main", "index": 0}]]
+    },
+    "Query Dashboard Data": {
+      "main": [[{"node": "Return Dashboard JSON", "type": "main", "index": 0}]]
+    },
+    "Human Approval Webhook": {
+      "main": [[{"node": "Approved?", "type": "main", "index": 0}]]
+    },
+    "Approved?": {
+      "main": [
+        [{"node": "Approve & Load Asset Details", "type": "main", "index": 0}],
+        [{"node": "Mark Rejected in Postgres", "type": "main", "index": 0}]
+      ]
+    },
+    "Mark Rejected in Postgres": {
+      "main": [[{"node": "Respond Rejected", "type": "main", "index": 0}]]
+    },
+    "Approve & Load Asset Details": {
+      "main": [[
+        {"node": "Respond Approved", "type": "main", "index": 0},
+        {"node": "Route by Asset Type", "type": "main", "index": 0}
+      ]]
+    },
+    "Route by Asset Type": {
+      "main": [
+        [
+          {"node": "YouTube Duplicate Guard", "type": "main", "index": 0},
+          {"node": "Facebook Duplicate Guard", "type": "main", "index": 0}
+        ],
+        [
+          {"node": "YouTube Duplicate Guard", "type": "main", "index": 0},
+          {"node": "Facebook Duplicate Guard", "type": "main", "index": 0}
+        ],
+        [
+          {"node": "Instagram Duplicate Guard", "type": "main", "index": 0},
+          {"node": "Facebook Duplicate Guard", "type": "main", "index": 0}
+        ]
+      ]
+    },
+    "YouTube Duplicate Guard": {
+      "main": [[{"node": "Read Video for YouTube", "type": "main", "index": 0}]]
+    },
+    "Read Video for YouTube": {
+      "main": [[{"node": "Upload to YouTube", "type": "main", "index": 0}]]
+    },
+    "Upload to YouTube": {
+      "main": [[{"node": "Record YouTube Published", "type": "main", "index": 0}]]
+    },
+    "Facebook Duplicate Guard": {
+      "main": [[{"node": "Read Video for Facebook", "type": "main", "index": 0}]]
+    },
+    "Read Video for Facebook": {
+      "main": [[{"node": "Upload Video to Facebook Page", "type": "main", "index": 0}]]
+    },
+    "Upload Video to Facebook Page": {
+      "main": [[{"node": "Record Facebook Published", "type": "main", "index": 0}]]
+    },
+    "Instagram Duplicate Guard": {
+      "main": [[{"node": "Instagram Create Reel Container", "type": "main", "index": 0}]]
+    },
+    "Instagram Create Reel Container": {
+      "main": [[{"node": "Wait 15s for IG Processing", "type": "main", "index": 0}]]
+    },
+    "Wait 15s for IG Processing": {
+      "main": [[{"node": "Poll IG Container Status", "type": "main", "index": 0}]]
+    },
+    "Poll IG Container Status": {
+      "main": [[{"node": "IG Container Finished?", "type": "main", "index": 0}]]
+    },
+    "IG Container Finished?": {
+      "main": [
+        [{"node": "Instagram Publish Reel", "type": "main", "index": 0}],
+        [{"node": "Wait 15s for IG Processing", "type": "main", "index": 0}]
+      ]
+    },
+    "Instagram Publish Reel": {
+      "main": [[{"node": "Record Instagram Published", "type": "main", "index": 0}]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "00 - Error Monitor & Alerting"
+  }
+}

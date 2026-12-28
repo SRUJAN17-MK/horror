@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Horror Entertainment Studio — Production Dashboard</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>AI Horror Entertainment Studio</h1>
+    </div>
+    <div class="controls">
+      <input type="text" id="n8nBaseUrl" value="http://localhost:5678" placeholder="n8n Base URL" />
+      <button id="refreshBtn" class="btn primary">Refresh</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="kpi-grid" id="kpiGrid">
+      <div class="kpi-card"><span>Stories Generated</span><strong id="mStories">-</strong></div>
+      <div class="kpi-card"><span>Movies in Production</span><strong id="mInProd">-</strong></div>
+      <div class="kpi-card"><span>Completed Movies</span><strong id="mCompleted">-</strong></div>
+      <div class="kpi-card"><span>Shorts Generated</span><strong id="mShorts">-</strong></div>
+      <div class="kpi-card"><span>Instagram Reels</span><strong id="mReels">-</strong></div>
+      <div class="kpi-card warn"><span>Awaiting Approval</span><strong id="mAwaiting">-</strong></div>
+      <div class="kpi-card ok"><span>Published Videos</span><strong id="mPublished">-</strong></div>
+      <div class="kpi-card err"><span>Failed Executions</span><strong id="mErrors">-</strong></div>
+      <div class="kpi-card"><span>Total API Cost</span><strong id="mCost">$0.00</strong></div>
+    </section>
+
+    <section class="panel">
+      <h2>Pending Human Approvals</h2>
+      <div id="approvalsList" class="list-grid">Loading...</div>
+    </section>
+
+    <section class="two-col">
+      <div class="panel">
+        <h2>Recent Projects</h2>
+        <table>
+          <thead>
+            <tr><th>Code</th><th>Title</th><th>Genre</th><th>Status</th></tr>
+          </thead>
+          <tbody id="projectsBody"></tbody>
+        </table>
+      </div>
+      <div class="panel">
+        <h2>Social Media Publishing Status</h2>
+        <table>
+          <thead>
+            <tr><th>Project</th><th>Type</th><th>Platform</th><th>Status</th></tr>
+          </thead>
+          <tbody id="publishBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

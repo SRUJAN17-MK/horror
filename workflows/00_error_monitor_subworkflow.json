@@ -1,0 +1,103 @@
+{
+  "name": "00 - Error Monitor & Alerting",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "err-trigger-01",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO execution_errors (workflow_id, workflow_name, execution_id, failed_node, error_message, stack_trace) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.workflow.id, $json.workflow.name, $json.execution.id, $json.execution.lastNodeExecuted || 'unknown', $json.execution.error.message || 'Unknown error', $json.execution.error.stack || '' ] }}"
+        }
+      },
+      "id": "err-pg-02",
+      "name": "Log Error to Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [480, 300],
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CRED_ID",
+          "name": "Horror Studio Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $env.SLACK_WEBHOOK_URL }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "err-if-slack-03",
+      "name": "Has Slack Webhook?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: '🚨 *n8n Horror Studio Error*\\n*Workflow:* ' + $('Error Trigger').item.json.workflow.name + '\\n*Node:* ' + ($('Error Trigger').item.json.execution.lastNodeExecuted || 'unknown') + '\\n*Error:* ' + ($('Error Trigger').item.json.execution.error.message || 'Unknown') }) }}",
+        "options": {}
+      },
+      "id": "err-slack-04",
+      "name": "Notify Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [960, 220]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Log Error to Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Error to Postgres": {
+      "main": [
+        [
+          {
+            "node": "Has Slack Webhook?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Slack Webhook?": {
+      "main": [
+        [
+          {
+            "node": "Notify Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
